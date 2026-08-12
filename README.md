@@ -1,11 +1,11 @@
 # Hedera Token Holder Snapshots
 
-A completely serverless, client-side web application that tracks and visualizes the historical wallet distribution for any token on the Hedera network. 
+A serverless, client-side web application that tracks and visualizes the historical wallet distribution for any token on the Hedera network. 
 
 ## Features
 
-- **100% Serverless**: No backend or API keys required. Fetches historical balance data directly from the public Hedera Mirror Node.
-- **Dynamic Snapshots**: Automatically determines the optimal interval (Daily, Weekly, or Monthly) to fetch data based on the token's age (creation date).
+- **100% Serverless**: No backend or API keys required. Fetches historical balance data directly from the public Hedera Mirror Node. Takes a bit longer, but means anyone can use it! 
+- **Dynamic Snapshots**: Automatically determines the interval (Daily, Weekly, or Monthly) to fetch data based on the token's creation date.
 - **Deep Analytics**: Tracks token holders across 17 different balance thresholds (from `≥0.01` to `≥10M`).
 - **Interactive Visualizations**: View comprehensive charts including:
   - Holders Over Time (Top, Mid, and Low Tiers)
