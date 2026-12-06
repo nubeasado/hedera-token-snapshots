@@ -11,6 +11,7 @@ node_modules
 dist
 dist-ssr
 *.local
+xsauce_daily_snapshots/
 
 # Editor directories and files
 .vscode/*
