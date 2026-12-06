@@ -1,5 +1,3 @@
-import { navigateTo } from '../main';
-
 export function renderHeader(currentPage: string) {
   const pages = [
     { id: 'dashboard', label: 'Dashboard' },
@@ -33,8 +31,8 @@ export function renderHeader(currentPage: string) {
 }
 
 // Global functions for onclick handlers
-(window as any).__navigate = (page: string, params?: string) => {
-  navigateTo(page, params);
+(window as any).__navigate = (_page: string, _params?: string) => {
+  // Navigation disabled in single-page snapshot mode
 };
 
 (window as any).__searchGlobal = (value: string) => {

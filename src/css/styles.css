@@ -1220,7 +1220,9 @@ a:hover {
 }
 
 .form-group input {
-  padding: 12px var(--space-md);
+  height: 44px;
+  box-sizing: border-box;
+  padding: 0 var(--space-md);
   background: var(--bg-input);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -1248,10 +1250,13 @@ a:hover {
 .btn-snapshot-run {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  padding: 12px 28px;
+  height: 44px;
+  box-sizing: border-box;
+  padding: 0 24px;
   background: linear-gradient(135deg, var(--accent-cyan), #c97a1e);
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: #fff;
   font-family: inherit;
@@ -1261,6 +1266,52 @@ a:hover {
   transition: all var(--transition-normal);
   white-space: nowrap;
   box-shadow: 0 4px 16px rgba(232, 148, 58, 0.25);
+}
+
+.snapshot-example {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.snapshot-example-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.snapshot-example-btn:hover {
+  color: var(--accent-cyan);
+}
+
+.btn-snapshot-cancel {
+  margin-top: 16px;
+  padding: 7px 18px;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.btn-snapshot-cancel:hover {
+  border-color: #dc4444;
+  color: #dc4444;
+  background: rgba(220, 68, 68, 0.05);
 }
 
 .btn-snapshot-run:hover {
@@ -1307,15 +1358,19 @@ a:hover {
   animation: card-enter 0.5s ease both;
 }
 
-.summary-card:nth-child(1) { animation-delay: 0ms; border-left: 3px solid #ff6b6b; }
-.summary-card:nth-child(2) { animation-delay: 60ms; border-left: 3px solid #fbbf24; }
-.summary-card:nth-child(3) { animation-delay: 120ms; border-left: 3px solid #34d399; }
-.summary-card:nth-child(4) { animation-delay: 180ms; border-left: 3px solid #38bdf8; }
-.summary-card:nth-child(5) { animation-delay: 240ms; border-left: 3px solid #a78bfa; }
+.summary-card:nth-child(1) { animation-delay: 0ms; }
+.summary-card:nth-child(2) { animation-delay: 60ms; }
+.summary-card:nth-child(3) { animation-delay: 120ms; }
+.summary-card:nth-child(4) { animation-delay: 180ms; }
+.summary-card:nth-child(5) { animation-delay: 240ms; }
 
 .summary-card .card-title {
-  font-size: 10px;
-  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  text-transform: none;
+  letter-spacing: 0;
+  margin-bottom: 10px;
 }
 
 .summary-card .card-value {

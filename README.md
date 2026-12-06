@@ -10,11 +10,13 @@ A serverless, client-side web application that tracks and visualizes the histori
 - **Dynamic Snapshots**: Automatically determines the interval (Daily, Weekly, or Monthly) to fetch data based on the token's creation date.
 - **Deep Analytics**: Tracks token holders across 17 different balance thresholds (from `≥0.01` to `≥10M`).
 - **Interactive Visualizations**: View comprehensive charts including:
-  - Holders Over Time (Top, Mid, and Low Tiers)
+  - Holders Over Time (Top Tiers, Mid Tiers, and All Holders)
   - Distribution Shift (Stacked area representing Wallets by Size)
   - Growth Rate vs Baseline
+  - Current Holder Distribution
   - Gini Concentration Index (Wealth Inequality tracker over time)
-  - Tier Graduation Heatmaps
+  - Net Change per Tier
+  - Tier Graduation Heatmap (QoQ Growth %)
 - **CSV Exports**: Export the raw snapshot data cleanly directly from the browser.
 
 ## Tech Stack
@@ -42,6 +44,6 @@ A serverless, client-side web application that tracks and visualizes the histori
 Since this tool uses no API keys, you can host the generated `dist` folder on any static hosting provider like GitHub Pages, Netlify, or Vercel.
 
 ## How it Works
-When a user enters a token ID (e.g., `0.0.731861`), the tool queries the Mirror Node to find the exact `created_timestamp` of that token. Based on its age, it builds an array of historical timestamps (daily, weekly, or monthly) leading up to today.
+When a user enters a token ID (e.g., `0.0.731861`), the tool first checks `localStorage` and any bundled static baseline JSON in `public/data/` so repeat runs and example tokens only need to fetch newly elapsed dates. For any missing dates, it queries the Mirror Node for the token's `created_timestamp` and builds an array of historical timestamps (daily, weekly, or monthly) leading up to today.
 
-For each timestamp, the application recursively paginates through the `/api/v1/tokens/{tokenId}/balances` endpoint, organizing the balances into 17 distinct bracket thresholds. Because it runs on the client, it respects the public Mirror Node rate limits (~100 req/sec) and streams progress back to the user interface dynamically.
+For each timestamp, the application paginates through `/api/v1/tokens/{tokenId}/balances` with `account.balance=gt:0` to skip zero-balance associated accounts server-side, organizing balances into 17 bracket thresholds. Snapshot dates are fetched with bounded concurrency behind a shared client-side rate limiter (with `429` backoff and cancel support) to stay well within public Mirror Node limits while streaming live progress to the UI.

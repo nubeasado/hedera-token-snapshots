@@ -1,5 +1,4 @@
 import { Chart, registerables } from 'chart.js';
-import * as d3 from 'd3';
 import { generateSnapshots, type SnapshotData } from '../api/snapshotGenerator';
 
 Chart.register(...registerables);
@@ -9,12 +8,14 @@ const THRESHOLDS = [
   25_000, 10_000, 5_000, 2_500, 1_000, 500, 100, 10, 1, 0.01
 ];
 
-// Warm palette for Holders Over Time chart (reds → ambers → golds)
+// Distinct high-contrast palette for Holders Over Time chart (reused across Top/Mid tiers)
 const TIME_COLORS = [
-  '#dc2626', '#e8543a', '#e8943a', '#d97706', '#ca8a04',
-  '#b45309', '#92400e', '#78350f', '#a16207', '#854d0e',
-  '#713f12', '#7c2d12', '#991b1b', '#9a3412', '#b91c1c',
-  '#c2410c', '#a8a29e'
+  '#e11d48', // Crimson
+  '#ea580c', // Orange
+  '#eab308', // Gold
+  '#10b981', // Emerald
+  '#2563eb', // Blue
+  '#7c3aed', // Violet
 ];
 
 // General palette for growth + distribution bars
@@ -33,11 +34,15 @@ declare global {
     __setChartThresholds: (tier: string) => void;
     __netChangeData: { labels: string[], data: SnapshotData };
     __updateNetChangeTier: (tier: string) => void;
+    __runSnapshots: (e?: Event) => void;
+    __cancelSnapshots: () => void;
+    __fillExampleToken: (tokenId: string) => void;
   }
 }
 
 let chartInstances: Chart[] = [];
 let snapshotResult: SnapshotData | null = null;
+let activeAbortController: AbortController | null = null;
 
 function formatThreshold(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`;
@@ -59,20 +64,27 @@ export function renderSnapshots(): string {
     <div class="snapshot-page">
       <div class="snapshot-hero">
         <div class="snapshot-hero-glow"></div>
-        <h1>Token Holder <span class="text-gradient">Snapshots</span></h1>
-        <p class="snapshot-subtitle">Track how wallet distribution evolves over time. Enter a token and start date to capture monthly holder counts across 17 balance thresholds.</p>
+        <h1>Hedera Token Holder <span class="text-gradient">Snapshots</span></h1>
+        <p class="snapshot-subtitle">Track how wallet distribution for a token evolves over time. Enter a token ID to begin.</p>
       </div>
 
-      <div class="snapshot-form-card card" style="display: flex; gap: 16px; align-items: flex-end; justify-content: center; padding: 24px; max-width: 500px; margin: 0 auto;">
-        <div class="form-group" style="margin: 0; flex: 1;">
-          <label for="snapshot-token-id">Token ID</label>
-          <input type="text" id="snapshot-token-id" placeholder="e.g. 0.0.731861 (SAUCE)" value="0.0.731861" />
-        </div>
-        <div class="form-group" style="margin: 0;">
-          <button id="snapshot-run-btn" class="btn-snapshot-run" onclick="window.__runSnapshots()" style="padding: 10px 24px; justify-content: center; width: auto; display: inline-flex;">
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-            Take Snapshots
-          </button>
+      <div class="snapshot-form-card card" style="max-width: 540px; margin: 0 auto; padding: 24px;">
+        <form onsubmit="window.__runSnapshots(event)" style="display: flex; gap: 12px; align-items: flex-end;">
+          <div class="form-group" style="margin: 0; flex: 1;">
+            <label for="snapshot-token-id">Token ID</label>
+            <input type="text" id="snapshot-token-id" placeholder="e.g. 0.0.731861" value="" autocomplete="off" />
+          </div>
+          <div class="form-group" style="margin: 0;">
+            <button type="submit" id="snapshot-run-btn" class="btn-snapshot-run">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              Take Snapshots
+            </button>
+          </div>
+        </form>
+        <div class="snapshot-example">
+          <span>Try an example:</span>
+          <button type="button" class="snapshot-example-btn" onclick="window.__fillExampleToken('0.0.731861')">0.0.731861</button>
+          <span style="opacity: 0.7;">(SAUCE)</span>
         </div>
       </div>
 
@@ -81,6 +93,8 @@ export function renderSnapshots(): string {
           <div class="loader-ring" style="margin: 0 auto 16px;"></div>
           <p id="snapshot-progress-text" style="font-weight: 600; font-size: 15px;">Analyzing token...</p>
           <p id="snapshot-progress-subtext" style="color: var(--text-muted); font-size: 13px; margin-top: 8px; font-family: var(--font-mono);">Querying Hedera Mirror Node</p>
+          <p style="color: var(--text-muted); font-size: 12px; margin-top: 10px;">This may take a while for tokens with a large number of holders.</p>
+          <button type="button" class="btn-snapshot-cancel" onclick="window.__cancelSnapshots()">Cancel</button>
         </div>
       </div>
 
@@ -96,34 +110,27 @@ function renderResults(data: SnapshotData): string {
   }
 
   const latest = snapshots[snapshots.length - 1];
-  const earliest = snapshots[0];
+  const earliest = snapshots.find(s => (s.holders['0.01'] || 0) > 0) || snapshots[0];
 
   // Summary cards
   const summaryThresholds = [1, 1000, 10000, 100000, 1000000];
   const summaryCards = summaryThresholds.map(t => {
     const key = t.toString();
     const latestCount = latest.holders[key] || 0;
-    const earliestCount = earliest.holders[key] || 0;
-    const change = latestCount - earliestCount;
-    const pct = earliestCount > 0 ? ((change / earliestCount) * 100).toFixed(1) : latestCount > 0 ? '∞' : '0';
-    const isPositive = change >= 0;
     return `
       <div class="card summary-card">
         <div class="card-title">Holding ≥ ${formatThreshold(t)} ${token.symbol}</div>
         <div class="card-value">${latestCount.toLocaleString()}</div>
-        <div class="card-change ${isPositive ? 'positive' : 'negative'}">
-          ${isPositive ? '↑' : '↓'} ${Math.abs(change).toLocaleString()} (${pct}%)
-        </div>
-        <div style="color: var(--text-muted); font-size: 11px; margin-top: 4px;">
-          since ${earliest.date}
-        </div>
       </div>
     `;
   }).join('');
 
   return `
     <div class="snapshot-token-header">
-      <h2>${token.name} <span style="color: var(--text-muted); font-weight: 500;">(${token.symbol})</span></h2>
+      <div>
+        <h2>${token.name} <span style="color: var(--text-muted); font-weight: 500;">(${token.symbol})</span></h2>
+        <div style="color: var(--text-muted); font-size: 13px; font-weight: 500; margin-top: 4px;">Latest Snapshot · ${latest.date}</div>
+      </div>
       <span class="badge badge-neutral">${snapshots.length} snapshots · ${earliest.date} → ${latest.date}</span>
     </div>
 
@@ -175,36 +182,6 @@ function renderResults(data: SnapshotData): string {
       </div>
     </div>
 
-    <div class="card section">
-      <div class="card-header">
-        <span class="card-title">Full Data Table</span>
-        <button class="btn btn-sm" onclick="window.__exportCSV()">
-          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-          Export CSV
-        </button>
-      </div>
-      <div class="table-scroll">
-        <table class="data-table snapshot-table">
-          <thead>
-            <tr>
-              <th>Date</th>
-              ${THRESHOLDS.map(t => `<th class="text-right">≥${formatThreshold(t)}</th>`).join('')}
-            </tr>
-          </thead>
-          <tbody>
-            ${snapshots.map(s => `
-              <tr>
-                <td style="font-weight: 600; white-space: nowrap;">${s.date}</td>
-                ${THRESHOLDS.map(t => {
-    const val = s.holders[t.toString()] || 0;
-    return `<td class="text-right" style="font-family: var(--font-mono); font-size: 12px;">${val.toLocaleString()}</td>`;
-  }).join('')}
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      </div>
-    </div>
     <div class="grid-2 section">
       <div class="card chart-card">
         <div class="card-header">
@@ -240,6 +217,37 @@ function renderResults(data: SnapshotData): string {
       </div>
       <div class="heatmap-container" id="chart-heatmap" style="overflow-x: auto; padding-top: 16px;"></div>
     </div>
+
+    <div class="card section">
+      <div class="card-header">
+        <span class="card-title">Full Data Table</span>
+        <button class="btn btn-sm" onclick="window.__exportCSV()">
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+          Export CSV
+        </button>
+      </div>
+      <div class="table-scroll">
+        <table class="data-table snapshot-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              ${THRESHOLDS.map(t => `<th class="text-right">≥${formatThreshold(t)}</th>`).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${snapshots.map(s => `
+              <tr>
+                <td style="font-weight: 600; white-space: nowrap;">${s.date}</td>
+                ${THRESHOLDS.map(t => {
+    const val = s.holders[t.toString()] || 0;
+    return `<td class="text-right" style="font-family: var(--font-mono); font-size: 12px;">${val.toLocaleString()}</td>`;
+  }).join('')}
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
   `;
 }
 
@@ -271,7 +279,7 @@ function initCharts(rawData: SnapshotData, visibleData: SnapshotData) {
   buildNetChangeChart(labels, rawData, 10000000); // Default to Top Tier
 
   // --- 7. Tier Graduation Heatmap ---
-  buildHeatmap(labels, rawData);
+  buildHeatmap(rawData);
 }
 
 window.__updateNetChangeTier = (tierStr: string) => {
@@ -295,7 +303,7 @@ function buildTimeChart(labels: string[], data: SnapshotData, tier: string) {
   else thresholdSlice = [0.01];                                       // Just 0.01
 
   const datasets = thresholdSlice.map((t, i) => {
-    const color = tier === 'low' ? '#3b82f6' : TIME_COLORS[tier === 'top' ? i : i + 6];
+    const color = tier === 'low' ? '#2563eb' : TIME_COLORS[i % TIME_COLORS.length];
     return {
       label: `≥ ${formatThreshold(t)}`,
       data: data.snapshots.map(s => s.holders[t.toString()] || 0),
@@ -463,7 +471,7 @@ function buildGrowthChart(data: SnapshotData) {
   if (!el) return;
 
   const { snapshots } = data;
-  let earliest = snapshots[0];
+  let earliest = snapshots.find(s => (s.holders['0.01'] || 0) > 0) || snapshots[0];
   const latest = snapshots[snapshots.length - 1];
 
   // xSAUCE staked started mid-Dec 2022, so Dec 1st is mostly empty.
@@ -589,13 +597,36 @@ function buildDistributionChart(data: SnapshotData) {
 }
 
 // --- Global handlers ---
-(window as any).__runSnapshots = async () => {
+window.__fillExampleToken = (tokenId: string) => {
+  const input = document.getElementById('snapshot-token-id') as HTMLInputElement | null;
+  if (input) {
+    input.value = tokenId;
+    input.focus();
+  }
+};
+
+window.__cancelSnapshots = () => {
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+};
+
+window.__runSnapshots = async (e?: Event) => {
+  if (e) e.preventDefault();
   const tokenId = (document.getElementById('snapshot-token-id') as HTMLInputElement)?.value.trim();
 
   if (!tokenId) {
     alert('Please enter a Token ID');
     return;
   }
+
+  // Abort any previous in-flight run
+  if (activeAbortController) {
+    activeAbortController.abort();
+  }
+  const controller = new AbortController();
+  activeAbortController = controller;
 
   const progressEl = document.getElementById('snapshot-progress')!;
   const progressTextEl = document.getElementById('snapshot-progress-text')!;
@@ -610,10 +641,14 @@ function buildDistributionChart(data: SnapshotData) {
   btn.textContent = 'Running...';
 
   try {
-    const rawData = await generateSnapshots(tokenId, (text, subtext) => {
-      progressTextEl.textContent = text;
-      progressSubtextEl.textContent = subtext;
-    });
+    const rawData = await generateSnapshots(
+      tokenId,
+      (text, subtext) => {
+        progressTextEl.textContent = text;
+        progressSubtextEl.textContent = subtext;
+      },
+      controller.signal
+    );
 
     const visibleData = rawData;
     snapshotResult = visibleData;
@@ -626,15 +661,23 @@ function buildDistributionChart(data: SnapshotData) {
     requestAnimationFrame(() => initCharts(rawData, visibleData));
   } catch (err: any) {
     progressEl.style.display = 'none';
-    resultsEl.style.display = 'block';
-    resultsEl.innerHTML = `
-      <div class="empty-state">
-        <div class="empty-icon">⚠️</div>
-        <p>Error: ${err.message}</p>
-        <p style="color: var(--text-muted); font-size: 12px;">Check the developer console for details</p>
-      </div>
-    `;
+    if (err?.name === 'AbortError') {
+      resultsEl.style.display = 'none';
+      resultsEl.innerHTML = '';
+    } else {
+      resultsEl.style.display = 'block';
+      resultsEl.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">⚠️</div>
+          <p>Error: ${err.message}</p>
+          <p style="color: var(--text-muted); font-size: 12px;">Check the developer console for details</p>
+        </div>
+      `;
+    }
   } finally {
+    if (activeAbortController === controller) {
+      activeAbortController = null;
+    }
     btn.disabled = false;
     btn.innerHTML = `
       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
@@ -800,15 +843,12 @@ function buildNetChangeChart(labels: string[], rawData: SnapshotData, tierValue:
 
   const deltas: number[] = [];
   const barColors: string[] = [];
-  
-  // Baseline is rawData.snapshots[2] (1 month prior to visible start)
-  const visibleSnapshots = rawData.snapshots.slice(3);
-  const baselineSnapshot = rawData.snapshots[2] || rawData.snapshots[0];
-  const extendedSnapshots = [baselineSnapshot, ...visibleSnapshots];
-  
-  for (let i = 1; i < extendedSnapshots.length; i++) {
-    const prev = getExclusiveCount(extendedSnapshots[i-1]);
-    const curr = getExclusiveCount(extendedSnapshots[i]);
+  const snapshots = rawData.snapshots;
+  const chartLabels = labels.slice(1);
+
+  for (let i = 1; i < snapshots.length; i++) {
+    const prev = getExclusiveCount(snapshots[i - 1]);
+    const curr = getExclusiveCount(snapshots[i]);
     const diff = curr - prev;
     deltas.push(diff);
     barColors.push(diff >= 0 ? '#10b981' : '#ef4444');
@@ -817,7 +857,7 @@ function buildNetChangeChart(labels: string[], rawData: SnapshotData, tierValue:
   const chart = new Chart(el, {
     type: 'bar',
     data: {
-      labels,
+      labels: chartLabels,
       datasets: [{
         label: 'Net Change',
         data: deltas,
@@ -858,28 +898,38 @@ function buildNetChangeChart(labels: string[], rawData: SnapshotData, tierValue:
 }
 
 // HEATMAP CHART
-function buildHeatmap(labels: string[], rawData: SnapshotData) {
+function buildHeatmap(rawData: SnapshotData) {
   const container = document.getElementById('chart-heatmap');
   if (!container) return;
 
   const tiers = [10000000, 5000000, 1000000, 500000, 250000, 100000, 50000, 10000, 1000, 100, 1, 0.01];
 
-  // Filter to quarters (every 3 months)
-  const visibleSnapshots = rawData.snapshots.slice(3);
+  // Sample every 3 snapshots (quarters for monthly data), starting from index 0 as baseline
+  const allSnapshots = rawData.snapshots;
   const quarterSnapshots: any[] = [];
   const quarterLabels: string[] = [];
-  
-  // Insert baseline (3 months prior to visible start)
-  quarterSnapshots.push(rawData.snapshots[0]);
-  
-  for (let i = 0; i < visibleSnapshots.length; i += 3) {
-    quarterSnapshots.push(visibleSnapshots[i]);
-    quarterLabels.push(labels[i]);
+
+  if (allSnapshots.length < 2) {
+    container.innerHTML = `<p style="color: var(--text-muted); font-size: 13px; text-align: center; padding: 24px;">Not enough snapshots to compute growth heatmap.</p>`;
+    return;
+  }
+
+  const formatShortDate = (dateStr: string) => {
+    const d = new Date(dateStr);
+    return d.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
+  };
+
+  const step = allSnapshots.length > 6 ? 3 : 1;
+  quarterSnapshots.push(allSnapshots[0]);
+
+  for (let i = step; i < allSnapshots.length; i += step) {
+    quarterSnapshots.push(allSnapshots[i]);
+    quarterLabels.push(formatShortDate(allSnapshots[i].date));
   }
   // Ensure the latest snapshot is included
-  if (visibleSnapshots.length > 0 && quarterSnapshots[quarterSnapshots.length - 1] !== visibleSnapshots[visibleSnapshots.length - 1]) {
-    quarterSnapshots.push(visibleSnapshots[visibleSnapshots.length - 1]);
-    quarterLabels.push(labels[labels.length - 1]);
+  if (quarterSnapshots[quarterSnapshots.length - 1] !== allSnapshots[allSnapshots.length - 1]) {
+    quarterSnapshots.push(allSnapshots[allSnapshots.length - 1]);
+    quarterLabels.push(formatShortDate(allSnapshots[allSnapshots.length - 1].date));
   }
 
   // Calculate QoQ percentages
@@ -916,27 +966,36 @@ function buildHeatmap(labels: string[], rawData: SnapshotData) {
   }
 
   // Determine scale
-  const maxGrowth = d3.max(allPercentages) || 10;
-  const minGrowth = d3.min(allPercentages) || -10;
+  const maxGrowth = allPercentages.length ? Math.max(...allPercentages) : 10;
+  const minGrowth = allPercentages.length ? Math.min(...allPercentages) : -10;
 
   // Use a capped max so insane outlier growth doesn't wash out everything else
   const displayMax = Math.min(maxGrowth, 50); // Cap at 50% for color scaling
   const displayMin = Math.max(minGrowth, -50);
 
+  const interpolateHex = (hexA: string, hexB: string, t: number) => {
+    const a = parseInt(hexA.slice(1), 16);
+    const b = parseInt(hexB.slice(1), 16);
+    const r = Math.round(((a >> 16) & 255) + (((b >> 16) & 255) - ((a >> 16) & 255)) * t);
+    const g = Math.round(((a >> 8) & 255) + (((b >> 8) & 255) - ((a >> 8) & 255)) * t);
+    const bl = Math.round((a & 255) + ((b & 255) - (a & 255)) * t);
+    return `rgb(${r}, ${g}, ${bl})`;
+  };
+
   const getHeatmapColor = (val: number) => {
     if (val === 0) return '#f8fafc'; // Slate 50 (slightly off-white)
     if (val > 0) {
       const intensity = Math.min(val / displayMax, 1);
-      return d3.interpolate('#f8fafc', '#15803d')(intensity); // Green
+      return interpolateHex('#f8fafc', '#15803d', intensity); // Green
     } else {
       const intensity = Math.min(Math.abs(val) / Math.abs(displayMin), 1);
       const adjusted = 0.2 + (intensity * 0.8);
-      return d3.interpolate('#f8fafc', '#b91c1c')(adjusted); // Red
+      return interpolateHex('#f8fafc', '#b91c1c', adjusted); // Red
     }
   };
 
   // Build Grid
-  let html = `<div style="display: grid; grid-template-columns: 150px repeat(${quarterLabels.length}, minmax(40px, 1fr)); gap: 2px; font-size: 11px;">`;
+  let html = `<div style="display: grid; grid-template-columns: 150px repeat(${quarterLabels.length}, minmax(72px, 1fr)); gap: 3px; font-size: 11px;">`;
   
   // Header row
   html += `<div style="padding: 8px; font-weight: 600; color: #5a5a6e;">Tier</div>`;

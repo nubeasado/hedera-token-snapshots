@@ -514,7 +514,7 @@ function renderD3Graph() {
 
   const tooltip = d3.select('#viz-tooltip');
 
-  node.on('mouseover', (event, d: any) => {
+  node.on('mouseover', (_event, d: any) => {
       node.style('opacity', (o: any) => {
           if (o.id === d.id) return 1;
           const isConnected = links.some(l => (l.sourceId === d.id && l.targetId === o.id) || (l.targetId === d.id && l.sourceId === o.id));
